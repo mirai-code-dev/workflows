@@ -1,0 +1,52 @@
+# Constrói cada alvo do Dockerfile e publica no GitHub Container Registry. O chamador garante que a varredura de segurança já passou.
+# Branch main: tags `latest` e o SHA curto do commit. Tag vX.Y.Z: a versão (`X.Y.Z`).
+name: Publicar imagem (reutilizável)
+
+on:
+  workflow_call:
+    inputs:
+      targets:
+        description: 'Alvos do Dockerfile em JSON, por exemplo ["api","worker"].'
+        type: string
+        required: true
+      prefix:
+        description: Prefixo do nome da imagem; o pacote final é ghcr.io/<org>/<prefix>-<alvo>.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publicar:
+    name: Publicar (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.targets) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Entrar no GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Construir e publicar
+        env:
+          TARGET: ${{ matrix.target }}
+          PREFIX: ${{ inputs.prefix }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$PREFIX-$TARGET"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tags=("${GITHUB_REF_NAME#v}")
+          else
+            tags=(latest "${GITHUB_SHA::7}")
+          fi
+          args=()
+          for t in "${tags[@]}"; do args+=(-t "$image:$t"); done
+          docker build --target "$TARGET" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "${args[@]}" .
+          for t in "${tags[@]}"; do docker push "$image:$t"; done

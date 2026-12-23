@@ -1,0 +1,78 @@
+# Constrói e publica um site estático num Cloudflare Worker (wrangler). O chamador decide quando chamar (só main, depois do CI).
+name: Publicar Worker (reutilizável)
+
+on:
+  workflow_call:
+    inputs:
+      build:
+        description: Comando que gera os arquivos publicados (por exemplo "bun run build").
+        type: string
+        required: true
+      deploy:
+        description: Comando que publica (por exemplo "bun run deploy").
+        type: string
+        required: true
+      working-directory:
+        description: Pasta do projeto dentro do checkout.
+        type: string
+        default: .
+      link-ui:
+        description: Clona, constrói e liga (bun link) o @mirai-code-dev/ui privado antes do bun install. Exige o segredo UI_REPO_TOKEN.
+        type: boolean
+        default: false
+      build-env:
+        description: Variáveis do build em JSON, por exemplo {"VITE_API_URL":"https://..."}.
+        type: string
+        default: '{}'
+      environment:
+        type: string
+        default: prd
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+      CLOUDFLARE_ACCOUNT_ID:
+        required: true
+      UI_REPO_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  publicar:
+    name: Publicar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ inputs.environment }}
+    # Sem cancelar: um deploy pela metade deixaria o site num estado misto.
+    concurrency: { group: "deploy-${{ inputs.environment }}-${{ github.repository }}", cancel-in-progress: false }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: app }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - if: inputs.link-ui
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mirai-code-dev/mirai-code-ui
+          token: ${{ secrets.UI_REPO_TOKEN }}
+          path: mirai-code-ui
+      - if: inputs.link-ui
+        working-directory: mirai-code-ui
+        run: bun install --frozen-lockfile && bun run build && bun link
+      - working-directory: app/${{ inputs.working-directory }}
+        run: bun install --frozen-lockfile
+      - name: Build
+        working-directory: app/${{ inputs.working-directory }}
+        env:
+          BUILD: ${{ inputs.build }}
+          VARS: ${{ inputs.build-env }}
+        run: |
+          eval "$(echo "$VARS" | jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"')"
+          eval "$BUILD"
+      - name: Publicar
+        working-directory: app/${{ inputs.working-directory }}
+        env:
+          DEPLOY: ${{ inputs.deploy }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: eval "$DEPLOY"
