@@ -1,0 +1,70 @@
+# Varredura de segurança compartilhada (SAST, Trivy e gitleaks). Cada repositório chama este workflow e mantém só o que é da sua linguagem
+# (audit de dependências, imagem). Gatilhos, concurrency e permissions ficam no chamador.
+name: Segurança (reutilizável)
+
+on:
+  workflow_call:
+    inputs:
+      semgrep-configs:
+        description: "Regras do Semgrep separadas por espaço, por exemplo p/owasp-top-ten p/typescript p/react."
+        type: string
+        required: true
+      semgrep-excludes:
+        description: Pastas ignoradas pelo Semgrep, separadas por espaço.
+        type: string
+        default: ""
+      trivy-skip-dirs:
+        description: Pastas ignoradas pelo Trivy, separadas por vírgula.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# As ferramentas rodam por imagem fixada em digest (nenhuma action de terceiros): tag mutável já foi usada em ataque à cadeia de suprimentos.
+# Os digests ficam só aqui; o Dependabot não os enxerga, então a troca é manual (rodar a varredura nos repositórios antes de subir).
+env:
+  SEMGREP: docker.io/semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40
+  TRIVY: docker.io/aquasec/trivy@sha256:2549d88efbca87517ad102cbd43e741624b5ecd04cb86fa17798774f5a80844c
+  GITLEAKS: ghcr.io/gitleaks/gitleaks@sha256:b109bc5f8f76a38196a3e413704fc5b9e3c32360bce4e4b603bd6f45b3721dbb
+
+jobs:
+  sast:
+    name: SAST (Semgrep, OWASP Top 10)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Semgrep
+        # Entradas por env, nunca interpoladas no script: o valor vem do chamador.
+        env:
+          CONFIGS: ${{ inputs.semgrep-configs }}
+          EXCLUDES: ${{ inputs.semgrep-excludes }}
+        run: |
+          args=()
+          for c in $CONFIGS; do args+=(--config "$c"); done
+          for e in $EXCLUDES; do args+=(--exclude "$e"); done
+          docker run --rm -v "$PWD:/src" -w /src "$SEMGREP" semgrep scan "${args[@]}" --metrics=off --error
+
+  varredura:
+    name: Trivy (dependências, segredos e configuração)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Trivy
+        env:
+          SKIP_DIRS: ${{ inputs.trivy-skip-dirs }}
+        run: |
+          args=()
+          if [ -n "$SKIP_DIRS" ]; then args+=(--skip-dirs "$SKIP_DIRS"); fi
+          docker run --rm -v "$PWD:/src:ro" "$TRIVY" fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --exit-code 1 "${args[@]}" /src
+
+  segredos:
+    name: Segredos no histórico (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - run: docker run --rm -v "$PWD:/repo:ro" "$GITLEAKS" git /repo --no-banner --redact
