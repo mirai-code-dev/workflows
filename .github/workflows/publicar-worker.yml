@@ -20,8 +20,8 @@ on:
         description: Clona, constrói e liga (bun link) o @mirai-code-dev/ui privado antes do bun install. Exige o segredo UI_REPO_TOKEN.
         type: boolean
         default: false
-      build-env:
-        description: Variáveis do build em JSON, por exemplo {"VITE_API_URL":"https://..."}.
+      build-vars:
+        description: 'Variáveis do build em JSON: nome no build -> nome da variável do GitHub, por exemplo {"VITE_API_URL":"KANE_API_URL"}. Lidas dentro do environment.'
         type: string
         default: '{}'
       environment:
@@ -65,9 +65,10 @@ jobs:
         working-directory: app/${{ inputs.working-directory }}
         env:
           BUILD: ${{ inputs.build }}
-          VARS: ${{ inputs.build-env }}
+          MAP: ${{ inputs.build-vars }}
+          GH_VARS: ${{ toJSON(vars) }}
         run: |
-          eval "$(echo "$VARS" | jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"')"
+          eval "$(jq -nr --argjson map "$MAP" --argjson v "$GH_VARS" '$map | to_entries[] | "export \(.key)=\($v[.value] // "" | @sh)"')"
           eval "$BUILD"
       - name: Publicar
         working-directory: app/${{ inputs.working-directory }}

@@ -35,7 +35,8 @@ Para repositórios com Dockerfile em vários alvos (`api`, `worker`...): constr�
 ## `publicar-worker.yml`
 
 Constrói e publica um site estático num Cloudflare Worker. O chamador decide quando rodar (só `main`, depois do CI) e passa os segredos
-(`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, e `UI_REPO_TOKEN` quando `link-ui: true`). O job usa o environment `prd`.
+(`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, e `UI_REPO_TOKEN` quando `link-ui: true`), um a um: `secrets: inherit` entregaria todos os
+segredos do repositório. O job usa o environment `prd`, e as variáveis de `build-vars` são lidas dentro dele.
 
 ```yaml
   publicar:
@@ -45,9 +46,12 @@ Constrói e publica um site estático num Cloudflare Worker. O chamador decide q
     with:
       build: bun run build
       deploy: bun run deploy
-      build-env: ${{ toJSON(fromJSON(format('{{"VITE_API_URL":"{0}"}}', vars.KANE_API_URL))) }}
+      build-vars: '{"VITE_API_URL":"KANE_API_URL"}'
       link-ui: true
-    secrets: inherit
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      UI_REPO_TOKEN: ${{ secrets.UI_REPO_TOKEN }}
 ```
 
 ## `publicar-imagem.yml`
