@@ -31,3 +31,37 @@ Para repositórios com Dockerfile em vários alvos (`api`, `worker`...): constr�
       targets: '["api","worker","migrate"]'
       prefix: kane
 ```
+
+## `publicar-worker.yml`
+
+Constrói e publica um site estático num Cloudflare Worker. O chamador decide quando rodar (só `main`, depois do CI) e passa os segredos
+(`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, e `UI_REPO_TOKEN` quando `link-ui: true`). O job usa o environment `prd`.
+
+```yaml
+  publicar:
+    needs: [qualidade, testes, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: mirai-code-dev/workflows/.github/workflows/publicar-worker.yml@<sha-do-commit>
+    with:
+      build: bun run build
+      deploy: bun run deploy
+      build-env: ${{ toJSON(fromJSON(format('{{"VITE_API_URL":"{0}"}}', vars.KANE_API_URL))) }}
+      link-ui: true
+    secrets: inherit
+```
+
+## `publicar-imagem.yml`
+
+Constrói cada alvo do Dockerfile e publica em `ghcr.io/<org>/<prefix>-<alvo>`: `latest` e o SHA curto na `main`, a versão numa tag `vX.Y.Z`.
+Chame depois da varredura de `seguranca-imagem.yml`, e o job chamador precisa de `permissions: packages: write`.
+
+```yaml
+  publicar:
+    needs: [imagens]
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    permissions: { contents: read, packages: write }
+    uses: mirai-code-dev/workflows/.github/workflows/publicar-imagem.yml@<sha-do-commit>
+    with:
+      targets: '["api","worker","migrate"]'
+      prefix: kane
+```
