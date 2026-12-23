@@ -19,3 +19,15 @@ jobs:
 ```
 
 Fixe sempre por SHA (o Dependabot do chamador atualiza). Os digests das imagens ficam só neste arquivo e são trocados à mão.
+
+## `seguranca-imagem.yml`
+
+Para repositórios com Dockerfile em vários alvos (`api`, `worker`...): constrói cada alvo e varre a imagem com o Trivy.
+
+```yaml
+  imagens:
+    uses: mirai-code-dev/workflows/.github/workflows/seguranca-imagem.yml@<sha-do-commit>
+    with:
+      targets: '["api","worker","migrate"]'
+      prefix: kane
+```

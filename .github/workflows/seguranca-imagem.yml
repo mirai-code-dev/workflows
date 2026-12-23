@@ -1,0 +1,46 @@
+# Constrói cada alvo do Dockerfile e varre a imagem com o Trivy. O chamador diz quais alvos existem.
+name: Segurança de imagem (reutilizável)
+
+on:
+  workflow_call:
+    inputs:
+      targets:
+        description: 'Alvos do Dockerfile em JSON, por exemplo ["api","worker"].'
+        type: string
+        required: true
+      prefix:
+        description: Prefixo do nome local da imagem (só letras minúsculas, números e hífen).
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# Digest fixado, como no seguranca.yml: tag mutável já foi usada em ataque à cadeia de suprimentos.
+env:
+  TRIVY: docker.io/aquasec/trivy@sha256:2549d88efbca87517ad102cbd43e741624b5ecd04cb86fa17798774f5a80844c
+
+jobs:
+  imagens:
+    name: Imagem (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.targets) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Construir
+        env:
+          TARGET: ${{ matrix.target }}
+          PREFIX: ${{ inputs.prefix }}
+        run: docker build --target "$TARGET" -t "$PREFIX-$TARGET" .
+      # `--ignore-unfixed`: CVE sem correção publicada não é acionável; o que tem correção (imagem base velha) barra.
+      - name: Trivy
+        env:
+          TARGET: ${{ matrix.target }}
+          PREFIX: ${{ inputs.prefix }}
+        run: >
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY"
+          image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$PREFIX-$TARGET"
